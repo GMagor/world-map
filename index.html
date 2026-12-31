@@ -46,7 +46,9 @@ h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #zoom button{width:48px;height:48px;display:grid;place-items:center;box-shadow:0 2px 10px #0b2b3d40}
 #zoom svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
 </style>
+<style>#me[aria-busy=true] svg{animation:seek 1s ease-in-out infinite alternate}@keyframes seek{to{opacity:.25}}@media(prefers-reduced-motion:reduce){#me[aria-busy=true] svg{animation:none;opacity:.4}}</style>
 <div id="zoom">
+<button id="me" aria-label="Show my location"><svg viewBox="0 0 24 24" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
 <button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
 <button id="home" aria-label="Show the whole world"><svg viewBox="0 0 24 24" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg></button>
@@ -64,6 +66,7 @@ h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #acts>*{flex:1 1 auto;padding:11px 10px 8px;border-radius:10px;background:var(--sea);text-align:center;text-decoration:none;font-size:15px;font-weight:600;line-height:1.5;min-height:44px}
 #mix{display:flex;align-items:center;gap:12px;font-size:15px;margin-top:6px}
 #mix input{flex:1;height:36px;accent-color:var(--pin)}
+#where{font-size:15px;margin-top:6px!important}
 #credit,#fail{font-size:13px;color:var(--soft)}
 #note{font-size:14px;color:var(--soft)}
 </style>
@@ -77,6 +80,7 @@ h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 <div id="acts"><button id="copy">Copy</button><button id="deep">Zoom in fully</button><button id="near">See streets</button></div>
 </div>
 <label id="mix">Street map <input id="op" type="range" min="0" max="100" value="100"></label>
+<p id="where" role="status" hidden></p>
 <p id="fail" hidden></p>
 <p id="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
 </section>
@@ -93,6 +97,7 @@ const X=lon=>(lon+180)/360;
 const Y=lat=>{const s=Math.sin(Math.max(-LATMAX,Math.min(LATMAX,lat))*PI/180);return .5-Math.log((1+s)/(1-s))/(4*PI)};
 const LON=x=>(x-Math.floor(x))*360-180;
 const LAT=y=>Math.atan(Math.sinh(PI*(1-2*y)))*180/PI;
+let me=null;
 let g=top2,ml=null,on=false,op=1;
 let W=1,H=1,D=1,cx=.5,cy=Y(20),z=1,pin=null,world=null,cities=[],dirty=false,anim=0,C={};
 
@@ -325,6 +330,13 @@ function draw(){
   for(const [x,v] of xs){const t=deg(((v+180)%360+360)%360-180,d,'E','W'),w=g.measureText(t).width/2;if(x-w>end+10&&x+w<W-6){text(t,x,76,C.soft);end=x+w}}
   g.textAlign='left';
   for(const [y,v] of ys)if(y>92&&y<H-panel-30)text(deg(v,d,'N','S'),6,y-9,C.soft);
+  if(me){
+    let dx=me.x-cx;dx-=Math.round(dx);const x=dx*s+W/2,y=(me.y-cy)*s+H/2,rad=me.acc*s/(40075016.686*Math.cos(LAT(me.y)*PI/180));
+    if(x>-rad-20&&x<W+rad+20&&y>-rad-20&&y<H+rad+20){
+      if(rad<20000){g.beginPath();g.arc(x,y,Math.max(rad,9),0,7);g.fillStyle='#1a73e826';g.fill();g.strokeStyle='#1a73e880';g.lineWidth=1;g.stroke()}
+      g.beginPath();g.arc(x,y,7,0,7);g.fillStyle='#1a73e8';g.fill();g.strokeStyle='#fff';g.lineWidth=2.5;g.stroke();
+    }
+  }
   scale(s);place();
 }
 function scale(s){
@@ -384,7 +396,7 @@ cv.addEventListener('pointerdown',e=>{
   anim++;$('hits').hidden=true;$('q').blur();
   try{cv.setPointerCapture(e.pointerId)}catch{}
   const p=pos(e);ptr.set(e.pointerId,p);
-  if(ptr.size===1){start=p;before=pin;moved=false;vel=null;setPin(at(p.x,p.y),false)}
+  if(ptr.size===1){start=p;before=pin;moved=false;vel=null;if(!$('where').hidden)say('');setPin(at(p.x,p.y),false)}
   else{moved=true;pinch=null;setPin(before);lastTap=null}
 });
 cv.addEventListener('pointermove',e=>{
@@ -445,6 +457,27 @@ for(const [id,d] of [['in',1],['out',-1]]){
   b.addEventListener('click',()=>{if(!run)zoomBy(d);run=false;save()});
   b.addEventListener('contextmenu',e=>e.preventDefault());
 }
+/* ---------- my location: asked for only on a tap, never sent or saved as a track ---------- */
+function say(t){$('where').textContent=t;$('where').hidden=!t;measure();redraw()}
+$('me').addEventListener('click',()=>{
+  const b=$('me');if(b.getAttribute('aria-busy')==='true')return;
+  if(!navigator.geolocation)return say('This browser cannot give a location.');
+  b.setAttribute('aria-busy','true');say('Finding your location…');
+  const ok=p=>{
+    b.removeAttribute('aria-busy');const c=p.coords;
+    if(Math.abs(c.latitude)>LATMAX)return say('Your location is outside the area this map covers.');
+    me={x:X(c.longitude),y:Y(c.latitude),acc:c.accuracy||0};
+    setPin({x:me.x,y:me.y});
+    const a=me.acc;say('Your location, accurate to about '+(a>=1000?(a/1000).toFixed(a<10000?1:0)+' km':Math.max(1,Math.round(a))+' m')+'.');
+    const m=40075016.686*Math.cos(c.latitude*PI/180);
+    fly(me.x,me.y,Math.max(3,Math.min(17.5,Math.log2(Math.min(W,H)*.25*m/Math.max(a,1)/256))));
+  };
+  const no=e=>{b.removeAttribute('aria-busy');
+    say(e.code===1?'Location is blocked. Allow location for this site in your browser and phone settings, then tap again.':'Your location could not be found. Check that location is on, then tap again.')};
+  navigator.geolocation.getCurrentPosition(ok,
+    e=>e.code===1?no(e):navigator.geolocation.getCurrentPosition(ok,no,{timeout:15000,maximumAge:300000}),
+    {enableHighAccuracy:true,timeout:12000,maximumAge:0});
+});
 $('home').addEventListener('click',()=>fly(.5,Y(20),zhome()));
 $('near').addEventListener('click',()=>pin&&fly(pin.x,pin.y,17.5));
 $('deep').addEventListener('click',()=>pin&&fly(pin.x,pin.y,ZMAX));

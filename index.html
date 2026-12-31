@@ -505,6 +505,8 @@ function streets(){
   const fail=()=>{if(!on)$('credit').textContent='The street map could not load. Check the internet connection and reopen the page.';measure();redraw()};
   if(!self.maplibregl)return fail();
   try{
+    // Hebrew and Arabic labels come out reversed without this right-to-left plugin
+    maplibregl.setRTLTextPlugin('https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-rtl-text@0.2.3/mapbox-gl-rtl-text.min.js',false).catch(()=>{});
     ml=new maplibregl.Map({container:'streets',style:'https://tiles.openfreemap.org/styles/liberty',center:[LON(cx),LAT(cy)],zoom:Math.max(0,z-1),minZoom:-2,maxZoom:24,interactive:false,attributionControl:false,fadeDuration:0});
     ml.on('style.load',()=>{on=true;redraw()});
     ml.on('error',fail);

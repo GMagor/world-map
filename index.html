@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>World map with streets</title>
+<meta name="claude:search" content="A full-screen political world map, coloured like a school atlas. Touch any point to see its latitude and longitude in decimal degrees and in degrees, minutes and seconds, with the country and nearest city. Pinch, scroll or use the buttons to zoom from the whole globe to a few centimetres, search for a city, country or coordinates, and copy the result. Also known as a coordinate finder, lat long picker or GPS map.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--sea:light-dark(#9fd0e6,#0c2c42);--ink:light-dark(#14293a,#eef4f6);--soft:light-dark(#47606f,#a9bfcb);--card:light-dark(#fff,#14384f);--line:light-dark(#c9dbe4,#2c5670);--pin:light-dark(#d01f3c,#ff5c70);
+--grid:light-dark(#1c5a7a55,#8fc4e033);--coast:light-dark(#3d7f9f,#6fa9c4);--border:light-dark(#8a6f55,#0c2230);--halo:light-dark(#ffffffcc,#0c2230cc);
+--l0:light-dark(#f7e3a1,#6d6233);--l1:light-dark(#f3c1a5,#74493a);--l2:light-dark(#cfe0a6,#4c6239);--l3:light-dark(#e6c3d6,#644a62);--l4:light-dark(#f6d187,#7a5a2c);--l5:light-dark(#d5cbe8,#4d4c72)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--sea);color:var(--ink);font:16px/1.4 Overpass,system-ui,sans-serif;overflow:hidden;position:fixed;inset:0}
+button,input,a{font:inherit;color:inherit}
+button,.go{min-height:44px;border:0;border-radius:10px;background:var(--card);cursor:pointer}
+:focus-visible{outline:3px solid var(--pin);outline-offset:2px}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas:focus-visible{outline-offset:-3px}
+#streets{position:absolute!important;inset:0;pointer-events:none}
+h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>World map coordinates</h1>
+<canvas id="base" aria-hidden="true"></canvas>
+<div id="streets" aria-hidden="true"></div>
+<canvas id="map" tabindex="0" role="application" aria-label="World map. Arrow keys move, plus and minus zoom, Enter reads the centre point."></canvas>
+
+<style>
+#find{position:absolute;top:12px;left:12px;right:12px;max-width:420px}
+#find input{width:100%;height:48px;padding:3px 16px 0;border:0;border-radius:12px;background:var(--card);font-size:16px;box-shadow:0 2px 10px #0b2b3d40}
+#find input::placeholder{color:var(--soft);opacity:1}
+#hits{margin-top:6px;border-radius:12px;background:var(--card);overflow:hidden;box-shadow:0 2px 10px #0b2b3d40}
+#hits button{display:block;width:100%;padding:8px 16px;border-radius:0;text-align:start;border-bottom:1px solid var(--line)}
+#hits span{color:var(--soft);font-size:14px;margin-inline-start:8px}
+</style>
+<form id="find" role="search"><input id="q" type="search" autocomplete="off" aria-label="Find a city, country or coordinates" placeholder="City, country or 31.77, 35.21"><div id="hits" hidden></div></form>
+
+<style>
+#zoom{position:absolute;right:12px;bottom:calc(var(--ph,130px) + 24px);display:grid;gap:8px}
+#zoom button{width:48px;height:48px;display:grid;place-items:center;box-shadow:0 2px 10px #0b2b3d40}
+#zoom svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+</style>
+<div id="zoom">
+<button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+<button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+<button id="home" aria-label="Show the whole world"><svg viewBox="0 0 24 24" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg></button>
+</div>
+
+<style>
+#tip{position:absolute;left:0;top:0;padding:7px 12px 4px;border-radius:9px;background:var(--pin);color:light-dark(#fff,#2a0008);font-weight:700;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
+#card{position:absolute;left:12px;right:12px;bottom:12px;max-width:460px;padding:14px 16px;border-radius:14px;background:var(--card);box-shadow:0 2px 14px #0b2b3d50}
+#card p{margin:0}
+#ll{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#ll small{display:block;font-size:14px;color:var(--soft)}
+#ll b{display:block;font-size:clamp(19px,5.6vw,25px);line-height:1.15;font-variant-numeric:tabular-nums}
+#place{margin-top:8px!important;font-size:15px}
+#acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#acts>*{flex:1 1 auto;padding:11px 10px 8px;border-radius:10px;background:var(--sea);text-align:center;text-decoration:none;font-size:15px;font-weight:600;line-height:1.5;min-height:44px}
+#mix{display:flex;align-items:center;gap:12px;font-size:15px;margin-top:6px}
+#mix input{flex:1;height:36px;accent-color:var(--pin)}
+#credit{font-size:13px;color:var(--soft)}
+#note{font-size:14px;color:var(--soft)}
+</style>
+<div id="tip" hidden></div>
+<section id="card" aria-live="polite">
+<p id="hint"><strong>Touch anywhere on the map</strong> to see its latitude and longitude. Zoom in for streets.</p>
+<p id="note">Loading the map…</p>
+<div id="info" hidden>
+<div id="ll"><div><small>Latitude</small><b id="la"></b><small id="lad"></small></div><div><small>Longitude</small><b id="lo"></b><small id="lod"></small></div></div>
+<p id="place"></p>
+<div id="acts"><button id="copy">Copy</button><button id="deep">Zoom in fully</button><button id="near">See streets</button></div>
+</div>
+<label id="mix">Street map <input id="op" type="range" min="0" max="100" value="100"></label>
+<p id="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('map'),bs=$('base'),top2=cv.getContext('2d'),base2=bs.getContext('2d'),PI=Math.PI;
+const ZMAX=24,LATMAX=85.0511287798;
+const CDN='https://cdn.jsdelivr.net/npm/';
+const calm=matchMedia('(prefers-reduced-motion:reduce)');
+// Web Mercator: the world is the unit square, y growing southward
+const X=lon=>(lon+180)/360;
+const Y=lat=>{const s=Math.sin(Math.max(-LATMAX,Math.min(LATMAX,lat))*PI/180);return .5-Math.log((1+s)/(1-s))/(4*PI)};
+const LON=x=>(x-Math.floor(x))*360-180;
+const LAT=y=>Math.atan(Math.sinh(PI*(1-2*y)))*180/PI;
+let g=top2,ml=null,on=false,op=1;
+let W=1,H=1,D=1,cx=.5,cy=Y(20),z=1,pin=null,world=null,cities=[],dirty=false,anim=0,C={};
+
+/* ---------- view ---------- */
+const S=()=>256*2**z;
+const zmin=()=>Math.log2(Math.min(W,H)/256);
+const zhome=()=>Math.log2(Math.min(W,H*1.5)/256);
+function clamp(){
+  z=Math.max(zmin(),Math.min(ZMAX,z));cx-=Math.floor(cx);
+  const h=H/2/S();cy=h>=.5?.5:Math.max(h,Math.min(1-h,cy));
+}
+const at=(px,py)=>({x:cx+(px-W/2)/S(),y:Math.max(0,Math.min(1,cy+(py-H/2)/S()))});
+function zoomAt(px,py,nz){
+  const p=at(px,py);z=Math.max(zmin(),Math.min(ZMAX,nz));
+  cx=p.x-(px-W/2)/S();cy=p.y-(py-H/2)/S();redraw();
+}
+function redraw(){if(!dirty){dirty=true;requestAnimationFrame(()=>{dirty=false;clamp();draw()})}}
+function animate(ms,step,end){
+  const id=++anim;
+  if(calm.matches){step(1);redraw();end&&end();return}
+  const t0=performance.now();
+  requestAnimationFrame(function f(now){
+    if(id!==anim)return;
+    const t=Math.max(0,Math.min(1,(now-t0)/ms));step(t);redraw();
+    if(t<1)requestAnimationFrame(f);else end&&end();
+  });
+}
+const ease=t=>1-(1-t)**3;
+function zoomBy(d,px=W/2,py=H/2){const a=z;animate(260,t=>zoomAt(px,py,a+d*ease(t)))}
+function fly(x,y,nz){
+  const x0=cx,y0=cy,z0=z;let dx=x-x0;dx-=Math.round(dx);const dy=y-y0;
+  const far=Math.hypot(dx,dy),fit=far>0?Math.log2(Math.min(W,H)/256/far)-.5:ZMAX;
+  const dip=Math.max(0,Math.min(z0,nz)-Math.max(zmin(),fit));
+  animate(dip>1||Math.abs(nz-z0)>5?1600:700,t=>{
+    const e=t*t*(3-2*t);z=z0+(nz-z0)*e-dip*Math.sin(PI*t);
+    if(t===1){cx=x;cy=y;z=nz}else{cx=x0+dx*e;cy=y0+dy*e}
+  },save);
+}
+
+/* ---------- map data ---------- */
+const NAMES={'Macedonia':'North Macedonia','eSwatini':'Eswatini','W. Sahara':'Western Sahara','S. Sudan':'South Sudan','Dem. Rep. Congo':'DR Congo','Central African Rep.':'Central African Republic','Dominican Rep.':'Dominican Republic','Bosnia and Herz.':'Bosnia and Herzegovina','Eq. Guinea':'Equatorial Guinea','N. Cyprus':'Northern Cyprus','Solomon Is.':'Solomon Islands','Falkland Is.':'Falkland Islands','Marshall Is.':'Marshall Islands','Cook Is.':'Cook Islands','Cayman Is.':'Cayman Islands','Faeroe Is.':'Faroe Islands','Fr. Polynesia':'French Polynesia','Fr. S. Antarctic Lands':'French Southern Lands','N. Mariana Is.':'Northern Mariana Islands','U.S. Virgin Is.':'US Virgin Islands','British Virgin Is.':'British Virgin Islands','Turks and Caicos Is.':'Turks and Caicos Islands','St. Vin. and Gren.':'Saint Vincent and the Grenadines','St. Kitts and Nevis':'Saint Kitts and Nevis','Antigua and Barb.':'Antigua and Barbuda','São Tomé and Principe':'São Tomé and Príncipe','United States of America':'United States'};
+const LOD=[2,3.5,5,6.5,8,99]; // each level is thinned for zooms up to this one
+function build(topo){
+  const [sx,sy]=topo.transform.scale,[tx,ty]=topo.transform.translate;
+  const arcs=topo.arcs.map(a=>{
+    let x=0,y=0;const p=new Float64Array(a.length*2);let x0=9,y0=9,x1=-9,y1=-9;
+    a.forEach((d,i)=>{x+=d[0];y+=d[1];const u=X(x*sx+tx),v=Y(y*sy+ty);p[2*i]=u;p[2*i+1]=v;
+      if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v});
+    const lod=LOD.map(m=>{
+      if(m===99)return p;
+      const e=(.6/(256*2**m))**2,o=[p[0],p[1]],n=p.length;let a=p[0],b=p[1];
+      for(let i=2;i<n-2;i+=2)if((p[i]-a)**2+(p[i+1]-b)**2>e)o.push(a=p[i],b=p[i+1]);
+      if(n>2)o.push(p[n-2],p[n-1]);
+      return Float64Array.from(o);
+    });
+    return {lod,x0,y0,x1,y1,by:[]};
+  });
+  const countries=topo.objects.countries.geometries.filter(o=>o.arcs).map((o,ci)=>{
+    const polys=(o.type==='Polygon'?[o.arcs]:o.arcs).map(rs=>{
+      let x0=9,y0=9,x1=-9,y1=-9;
+      for(const r of rs)for(const i of r){const a=arcs[i<0?~i:i];if(!a.by.includes(ci))a.by.push(ci);
+        x0=Math.min(x0,a.x0);x1=Math.max(x1,a.x1);y0=Math.min(y0,a.y0);y1=Math.max(y1,a.y1)}
+      return {rs,x0,y0,x1,y1};
+    });
+    const n=o.properties.name,big=polys.reduce((a,b)=>(b.x1-b.x0)*(b.y1-b.y0)>(a.x1-a.x0)*(a.y1-a.y0)?b:a);
+    return {name:NAMES[n]||n,polys,big,near:new Set()};
+  });
+  // neighbours get different tints
+  for(const a of arcs)if(a.by.length>1)for(const i of a.by)for(const j of a.by)if(i!==j)countries[i].near.add(j);
+  countries.forEach((c,i)=>{
+    const used=new Set([...c.near].map(j=>countries[j].tint));let k=i%6,n=0;
+    while(used.has(k)&&n++<6)k=(k+1)%6;c.tint=k;
+    let A=0,mx=0,my=0;const q=points(arcs,c.big.rs[0],0);
+    for(let i=0,n=q.length;i<n;i+=2){const j=(i+2)%n,f=q[i]*q[j+1]-q[j]*q[i+1];A+=f;mx+=(q[i]+q[j])*f;my+=(q[i+1]+q[j+1])*f}
+    c.lx=A?mx/3/A:(c.big.x0+c.big.x1)/2;c.ly=A?my/3/A:(c.big.y0+c.big.y1)/2;
+  });
+  return {arcs,countries,order:[...countries].sort((a,b)=>(b.big.x1-b.big.x0)-(a.big.x1-a.big.x0))};
+}
+function points(arcs,ring,l){
+  const o=[];
+  for(const i of ring){
+    const p=arcs[i<0?~i:i].lod[l],n=p.length;
+    if(i<0)for(let k=n-2;k>0;k-=2)o.push(p[k],p[k+1]);
+    else for(let k=0;k<n-2;k+=2)o.push(p[k],p[k+1]);
+  }
+  return o;
+}
+function countryAt(x,y){
+  if(!world)return null;x-=Math.floor(x);
+  let hit=null,size=9;
+  for(const c of world.countries)for(const p of c.polys){
+    if(x<p.x0||x>p.x1||y<p.y0||y>p.y1)continue;
+    let inside=false;
+    for(const r of p.rs){const q=points(world.arcs,r,LOD.length-1);
+      for(let i=0,j=q.length-2;i<q.length;j=i,i+=2)
+        if((q[i+1]>y)!==(q[j+1]>y)&&x<(q[j]-q[i])*(y-q[i+1])/(q[j+1]-q[i+1])+q[i])inside=!inside}
+    const s=(p.x1-p.x0)*(p.y1-p.y0);
+    if(inside&&s<size){hit=c;size=s}
+  }
+  return hit;
+}
+function km(a,b,c,d){const r=PI/180,h=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 12742*Math.asin(Math.min(1,Math.sqrt(h)))}
+
+/* ---------- drawing ---------- */
+const M=40; // clipping margin, so huge coordinates never reach the canvas
+function clipRing(q){
+  for(const [ax,lim,sg] of [[0,-M,1],[0,W+M,-1],[1,-M,1],[1,H+M,-1]]){
+    const o=[],n=q.length;if(!n)return q;
+    let px=q[n-2],py=q[n-1],pd=((ax?py:px)-lim)*sg;
+    for(let i=0;i<n;i+=2){
+      const x=q[i],y=q[i+1],d=((ax?y:x)-lim)*sg;
+      if((d>=0)!==(pd>=0)){const t=pd/(pd-d);o.push(px+(x-px)*t,py+(y-py)*t)}
+      if(d>=0)o.push(x,y);
+      px=x;py=y;pd=d;
+    }
+    q=o;
+  }
+  return q;
+}
+function seg(ax,ay,bx,by){
+  let t0=0,t1=1;const dx=bx-ax,dy=by-ay;
+  for(const [p,q] of [[-dx,ax+M],[dx,W+M-ax],[-dy,ay+M],[dy,H+M-ay]]){
+    if(p===0){if(q<0)return}else{const r=q/p;if(p<0){if(r>t1)return;if(r>t0)t0=r}else{if(r<t0)return;if(r<t1)t1=r}}
+  }
+  g.moveTo(ax+dx*t0,ay+dy*t0);g.lineTo(ax+dx*t1,ay+dy*t1);
+}
+function strokeArcs(l,ox,oy,s,shared){
+  g.beginPath();
+  for(const a of world.arcs){
+    if((a.by.length>1)!==shared)continue;
+    if(a.x1*s-ox<0||a.x0*s-ox>W||a.y1*s-oy<0||a.y0*s-oy>H)continue;
+    const p=a.lod[l];let x=p[0]*s-ox,y=p[1]*s-oy,pen=false;
+    for(let i=2;i<p.length;i+=2){
+      const u=p[i]*s-ox,v=p[i+1]*s-oy;
+      const edge=(p[i]<1e-7&&p[i-2]<1e-7)||(p[i]>1-1e-7&&p[i-2]>1-1e-7)||(p[i+1]>1-1e-7&&p[i-1]>1-1e-7);
+      const ok=x>-M&&x<W+M&&y>-M&&y<H+M&&u>-M&&u<W+M&&v>-M&&v<H+M;
+      if(edge)pen=false;
+      else if(ok){if(!pen)g.moveTo(x,y);g.lineTo(u,v);pen=true}
+      else{seg(x,y,u,v);pen=false}
+      x=u;y=v;
+    }
+  }
+  g.stroke();
+}
+function gridStep(){
+  const per=360/S();
+  for(const s of [.000001,.000002,.000005,.00001,.00002,.00005,.0001,.0002,.0005,.001,.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10,30])if(s/per>=90)return s;
+  return 30;
+}
+const deg=(v,d,p,n)=>Math.abs(v).toFixed(d)+'°'+(+v.toFixed(d)===0?'':v>0?' '+p:' '+n);
+function text(s,x,y,col){g.strokeStyle=C.halo;g.lineWidth=3.5;g.lineJoin='round';g.strokeText(s,x,y);g.fillStyle=col;g.fillText(s,x,y)}
+function draw(){
+  // the street layer needs a world at least as tall as the screen; before that the country map shows
+  const show=on&&op>0&&S()>=H-1,solid=show&&op===1;
+  $('streets').style.opacity=show?op:0;
+  if(show){ml.jumpTo({center:[LON(cx),LAT(cy)],zoom:z-1});ml.redraw()}
+  g=base2;g.setTransform(D,0,0,D,0,0);g.fillStyle=C.sea;g.fillRect(0,0,W,H);
+  const s=S(),oy=cy*s-H/2,left=cx-W/2/s,right=cx+W/2/s;
+  const copies=[];for(let k=Math.floor(left);k<=Math.floor(right);k++)copies.push(k);
+  if(world&&!solid){
+    const l=LOD.findIndex(m=>z<=m);
+    for(const k of copies){
+      const ox=(cx-k)*s-W/2;
+      for(const c of world.countries){
+        g.beginPath();let any=false;
+        for(const p of c.polys){
+          const a=p.x0*s-ox,b=p.x1*s-ox,t=p.y0*s-oy,u=p.y1*s-oy;
+          if(b<0||a>W||u<0||t>H||(b-a<.5&&u-t<.5))continue;
+          const cut=a<-M||b>W+M||t<-M||u>H+M;any=true;
+          for(const r of p.rs){
+            let q=points(world.arcs,r,l);
+            for(let i=0;i<q.length;i+=2){q[i]=q[i]*s-ox;q[i+1]=q[i+1]*s-oy}
+            if(cut)q=clipRing(q);
+            if(q.length<6)continue;
+            g.moveTo(q[0],q[1]);for(let i=2;i<q.length;i+=2)g.lineTo(q[i],q[i+1]);g.closePath();
+          }
+        }
+        if(any){g.fillStyle=C['l'+c.tint];g.fill('evenodd')}
+      }
+      g.lineJoin='round';
+      g.strokeStyle=C.border;g.lineWidth=z<3?.6:1.1;strokeArcs(l,ox,oy,s,true);
+      g.strokeStyle=C.coast;g.lineWidth=z<3?.5:1;strokeArcs(l,ox,oy,s,false);
+    }
+  }
+  // latitude and longitude lines
+  g=top2;g.setTransform(D,0,0,D,0,0);g.clearRect(0,0,W,H);
+  const names=!(show&&op>.4);
+  const st=gridStep(),d=Math.max(0,Math.ceil(-Math.log10(st)-1e-9));
+  g.strokeStyle=C.grid;g.lineWidth=1;g.beginPath();
+  const xs=[],ys=[];
+  for(let i=Math.ceil((left*360-180)/st);i*st<=right*360-180;i++){const x=Math.round((X(i*st)-cx)*s+W/2)+.5;g.moveTo(x,0);g.lineTo(x,H);xs.push([x,i*st])}
+  const lo=LAT(Math.min(1,cy+H/2/s)),hi=LAT(Math.max(0,cy-H/2/s));
+  for(let i=Math.ceil(lo/st);i*st<=hi;i++){const y=Math.round((Y(i*st)-cy)*s+H/2)+.5;g.moveTo(0,y);g.lineTo(W,y);ys.push([y,i*st])}
+  g.stroke();
+  // names
+  const boxes=[],free=(x,y,w,h)=>{for(const b of boxes)if(x<b[0]+b[2]&&x+w>b[0]&&y<b[1]+b[3]&&y+h>b[1])return false;boxes.push([x,y,w,h]);return true};
+  const F='px Overpass,system-ui,sans-serif';g.textBaseline='middle';
+  if(names&&world&&z<8)for(const k of copies){
+    g.textAlign='center';
+    for(const c of world.order){
+      const w=(c.big.x1-c.big.x0)*s;if(w<34)continue;
+      const x=(c.lx+k-cx)*s+W/2,y=(c.ly-cy)*s+H/2;if(x<-60||x>W+60||y<0||y>H)continue;
+      const size=Math.max(12,Math.min(20,w/11));g.font='600 '+size+F;
+      const tw=g.measureText(c.name).width;if(tw>w*1.15)continue;
+      if(free(x-tw/2-4,y-size/2-2,tw+8,size+4))text(c.name,x,y,C.ink);
+    }
+  }
+  if(names&&cities.length&&z>=3){
+    const min=z<4?5e6:z<5?1e6:z<6?3e5:z<7?8e4:z<8?2e4:0;let n=0;g.textAlign='left';g.font='14'+F;
+    for(const c of cities){
+      if(c.pop<min||n>70)break;
+      let dx=c.x-cx;dx-=Math.round(dx);
+      const x=dx*s+W/2,y=(c.y-cy)*s+H/2;if(x<0||x>W||y<0||y>H)continue;
+      const tw=g.measureText(c.name).width;
+      if(!free(x-5,y-9,tw+16,18))continue;
+      n++;g.beginPath();g.arc(x,y,3,0,7);g.fillStyle=C.card;g.fill();g.strokeStyle=C.ink;g.lineWidth=1.6;g.stroke();
+      text(c.name,x+8,y+1,C.ink);
+    }
+  }
+  // grid labels: longitude under the search box, latitude down the left edge
+  g.font='13'+F;g.textAlign='center';
+  let end=48;
+  for(const [x,v] of xs){const t=deg(((v+180)%360+360)%360-180,d,'E','W'),w=g.measureText(t).width/2;if(x-w>end+10&&x+w<W-6){text(t,x,76,C.soft);end=x+w}}
+  g.textAlign='left';
+  for(const [y,v] of ys)if(y>92&&y<H-panel-30)text(deg(v,d,'N','S'),6,y-9,C.soft);
+  scale(s);place();
+}
+function scale(s){
+  const m=40075016.686*Math.cos(LAT(cy)*PI/180)/s;let v=10**Math.floor(Math.log10(m*110));
+  for(const k of [5,2])if(v*k<=m*110){v*=k;break}
+  const w=v/m,x=14,y=H-panel-26,t=v>=1000?(v/1000).toLocaleString('en')+' km':v>=1?v+' m':Math.round(v*1000)/10+' cm';
+  g.strokeStyle=C.ink;g.lineWidth=2;g.beginPath();g.moveTo(x,y-6);g.lineTo(x,y);g.lineTo(x+w,y);g.lineTo(x+w,y-6);g.stroke();
+  g.textAlign='left';text(t,x+5,y-10,C.ink);
+}
+function place(){
+  const tip=$('tip');
+  if(!pin){tip.hidden=true;return}
+  let dx=pin.x-cx;dx-=Math.round(dx);
+  const x=dx*S()+W/2,y=(pin.y-cy)*S()+H/2;
+  if(x<-20||x>W+20||y<-20||y>H+20){tip.hidden=true;return}
+  g.strokeStyle=C.card;g.lineWidth=5;
+  for(let i=0;i<2;i++){g.beginPath();g.arc(x,y,9,0,7);g.moveTo(x-17,y);g.lineTo(x-5,y);g.moveTo(x+5,y);g.lineTo(x+17,y);g.moveTo(x,y-17);g.lineTo(x,y-5);g.moveTo(x,y+5);g.lineTo(x,y+17);g.stroke();g.strokeStyle=C.pin;g.lineWidth=2.4}
+  tip.hidden=false;
+  const w=tip.offsetWidth,h=tip.offsetHeight,top=y-h-34<66?y+30:y-h-34;
+  tip.style.transform=`translate(${Math.max(8,Math.min(W-w-8,x-w/2))}px,${top}px)`;
+}
+
+/* ---------- the touched point ---------- */
+let panel=130;
+const dms=v=>{let t=Math.round(Math.abs(v)*36000)/10;const d=Math.floor(t/3600);t-=d*3600;const m=Math.floor(t/60);return d+'° '+m+'′ '+(t-m*60).toFixed(1)+'″'};
+function setPin(p,full=true){
+  pin=p;
+  if(!p){$('info').hidden=true;$('hint').hidden=false;measure();redraw();return}
+  const la=LAT(p.y),lo=LON(p.x),n=z>19?7:6;
+  p.lat=la;p.lon=lo;p.txt=la.toFixed(n)+', '+lo.toFixed(n);
+  $('tip').textContent=p.txt;
+  $('la').textContent=deg(la,n,'N','S');$('lo').textContent=deg(lo,n,'E','W');
+  $('lad').textContent=dms(la)+(la<0?' S':' N');$('lod').textContent=dms(lo)+(lo<0?' W':' E');
+  $('hint').hidden=true;$('info').hidden=false;$('copy').textContent='Copy';
+  if(full){
+    describe();
+  }
+  measure();redraw();
+}
+function describe(){
+  if(!pin)return;
+  const c=countryAt(pin.x,pin.y);let best=null,bd=1e9;
+  for(const t of cities){const d=km(pin.lat,pin.lon,t.lat,t.lng);if(d<bd){bd=d;best=t}}
+  const far=bd<1?'under 1 km':Math.round(bd).toLocaleString('en')+' km';
+  $('place').textContent=world?(c?c.name:'Open water')+(best?`, ${far} from ${best.name}`:''):'Loading place names…';
+}
+function save(){try{localStorage.setItem('worldmap-streets',JSON.stringify({cx,cy,z,pin:pin&&{x:pin.x,y:pin.y}}))}catch{}}
+
+/* ---------- touch, mouse, keyboard ---------- */
+const ptr=new Map();let start=null,before=null,moved=false,pinch=null,lastTap=null,vel=null;
+const pos=e=>{const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
+cv.addEventListener('pointerdown',e=>{
+  if(e.button)return;
+  anim++;$('hits').hidden=true;$('q').blur();
+  try{cv.setPointerCapture(e.pointerId)}catch{}
+  const p=pos(e);ptr.set(e.pointerId,p);
+  if(ptr.size===1){start=p;before=pin;moved=false;vel=null;setPin(at(p.x,p.y),false)}
+  else{moved=true;pinch=null;setPin(before);lastTap=null}
+});
+cv.addEventListener('pointermove',e=>{
+  const o=ptr.get(e.pointerId);if(!o)return;
+  const p=pos(e);
+  if(ptr.size===1){
+    if(!moved&&Math.hypot(p.x-start.x,p.y-start.y)<7)return;
+    if(!moved){moved=true;o.x=start.x;o.y=start.y}
+    const dx=p.x-o.x,dy=p.y-o.y,dt=Math.max(1,e.timeStamp-(vel?vel.t:e.timeStamp-16));
+    cx-=dx/S();cy-=dy/S();
+    vel={x:.7*(vel?vel.x:0)+.3*dx/dt,y:.7*(vel?vel.y:0)+.3*dy/dt,t:e.timeStamp};
+    ptr.set(e.pointerId,p);redraw();
+  }else{
+    ptr.set(e.pointerId,p);
+    const [a,b]=[...ptr.values()],m={x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(10,Math.hypot(a.x-b.x,a.y-b.y))};
+    if(pinch){cx-=(m.x-pinch.x)/S();cy-=(m.y-pinch.y)/S();zoomAt(m.x,m.y,z+Math.log2(m.d/pinch.d))}
+    pinch=m;
+  }
+});
+function up(e){
+  if(!ptr.delete(e.pointerId))return;
+  pinch=null;
+  if(ptr.size){vel=null;return}
+  if(e.type==='pointercancel'){setPin(before);return}
+  if(!moved){
+    const now=e.timeStamp;
+    if(lastTap&&now-lastTap.t<320&&Math.hypot(start.x-lastTap.x,start.y-lastTap.y)<30){zoomBy(1.6,start.x,start.y);lastTap=null}
+    else lastTap={t:now,x:start.x,y:start.y};
+    setPin(at(start.x,start.y));
+  }else{
+    // a drag keeps an earlier point; with none, it keeps the one under the finger
+    setPin(before||pin);
+    if(vel&&e.timeStamp-vel.t<60&&!calm.matches){
+      let {x,y}=vel,last=0;
+      animate(700,t=>{const f=ease(t)-last;last=ease(t);cx-=x*230*f/S();cy-=y*230*f/S()},save);
+    }
+  }
+  save();
+}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();anim++;const p=pos(e);zoomAt(p.x,p.y,z-e.deltaY*(e.deltaMode?.05:e.ctrlKey?.012:.0025))},{passive:false});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('keydown',e=>{
+  const k={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if(k){cx+=k[0]*80/S();cy+=k[1]*80/S();redraw()}
+  else if(e.key==='+'||e.key==='=')zoomBy(1);
+  else if(e.key==='-')zoomBy(-1);
+  else if(e.key==='Enter')setPin(at(W/2,H/2));
+  else return;
+  e.preventDefault();
+});
+// the buttons zoom one step, or keep going while held
+for(const [id,d] of [['in',1],['out',-1]]){
+  const b=$(id);let held=0,run=false;
+  b.addEventListener('pointerdown',()=>{held=setTimeout(()=>{run=true;const f=()=>{if(!run)return;zoomAt(W/2,H/2,z+d*.07);requestAnimationFrame(f)};f()},300)});
+  const stop=()=>{clearTimeout(held);setTimeout(()=>run=false)};
+  for(const t of ['pointerup','pointerleave','pointercancel'])b.addEventListener(t,()=>{if(t!=='pointerup')run=false;stop()});
+  b.addEventListener('click',()=>{if(!run)zoomBy(d);run=false;save()});
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+}
+$('home').addEventListener('click',()=>fly(.5,Y(20),zhome()));
+$('near').addEventListener('click',()=>pin&&fly(pin.x,pin.y,17.5));
+$('deep').addEventListener('click',()=>pin&&fly(pin.x,pin.y,ZMAX));
+$('copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(pin.txt);$('copy').textContent='Copied'}
+  catch{$('copy').textContent=pin.txt}
+});
+
+/* ---------- search ---------- */
+const plain=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function find(q){
+  const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([NS])?\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EW])?\s*$/i);
+  if(m){const la=m[1]*(/s/i.test(m[2])?-1:1),lo=m[3]*(/w/i.test(m[4])?-1:1);
+    return Math.abs(la)<=LATMAX&&Math.abs(lo)<=180?[{name:la+', '+lo,sub:'Coordinates',x:X(lo),y:Y(la),z:12}]:[]}
+  const s=plain(q.trim());if(s.length<2)return [];
+  const a=[],b=[];
+  if(world)for(const c of world.countries){const n=plain(c.name),i=n.indexOf(s);if(i<0)continue;
+    const w=c.big.x1-c.big.x0,h=c.big.y1-c.big.y0;
+    (i?b:a).push({name:c.name,sub:'Country or territory',x:c.lx,y:c.ly,z:Math.min(10,Math.log2(Math.min(W/w,H*.6/h)/256)-.2)})}
+  for(const c of cities){const i=c.key.indexOf(s);if(i<0||a.length>5)continue;
+    if(i===0||b.length<6)(i?b:a).push({name:c.name,sub:c.country,x:c.x,y:c.y,z:9.5})}
+  return a.concat(b).slice(0,6);
+}
+function choose(r){$('hits').hidden=true;$('q').value=r.name;$('q').blur();setPin({x:r.x,y:r.y});fly(r.x,r.y,r.z)}
+$('q').addEventListener('input',()=>{
+  const r=find($('q').value),h=$('hits');h.replaceChildren(...r.map(o=>{
+    const b=document.createElement('button'),s=document.createElement('span');b.type='button';b.textContent=o.name;s.textContent=o.sub;b.append(s);b.onclick=()=>choose(o);return b}));
+  h.hidden=!r.length;
+});
+$('find').addEventListener('submit',e=>{e.preventDefault();const r=find($('q').value);if(r[0])choose(r[0])});
+
+/* ---------- start ---------- */
+function measure(){panel=$('card').offsetHeight;document.body.style.setProperty('--ph',panel+'px')}
+function theme(){
+  const probe=document.createElement('i');document.body.append(probe);
+  for(const k of ['sea','ink','soft','card','pin','grid','coast','border','halo','l0','l1','l2','l3','l4','l5']){probe.style.color=`var(--${k})`;C[k]=getComputedStyle(probe).color}
+  probe.remove();redraw();
+}
+new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);
+let ready=false;
+const ro=new ResizeObserver(()=>{
+  W=Math.max(1,cv.clientWidth);H=Math.max(1,cv.clientHeight);D=Math.min(3,devicePixelRatio||1);
+  cv.width=bs.width=W*D;cv.height=bs.height=H*D;measure();if(ml)ml.resize();
+  if(!ready){ready=true;z=zhome();
+    try{const s=JSON.parse(localStorage.getItem('worldmap-streets'));if(s&&isFinite(s.z+s.cx+s.cy)){cx=s.cx;cy=s.cy;z=s.z;if(s.pin)setPin(s.pin)}}catch{}}
+  clamp();draw();
+});
+theme();ro.observe(cv);
+document.fonts?.ready.then(redraw);
+
+const grab=async(path,n=0)=>{try{return (await import(CDN+path+'/+esm'+(n?'?try='+Date.now():''))).default}catch(e){if(n<2)return grab(path,n+1);throw e}};
+async function load(){
+  const note=$('note');note.hidden=false;note.textContent='Loading the map…';
+  const towns=grab('city-timezones@1.3.0/data/cityMap.json').then(d=>{
+    cities=d.map(c=>({name:c.city,key:plain(c.city),country:c.country,pop:c.pop||0,lat:c.lat,lng:c.lng,x:X(c.lng),y:Y(c.lat)})).sort((a,b)=>b.pop-a.pop);describe();redraw()}).catch(()=>{});
+  let shown=false;
+  const fast=grab('world-atlas@2.0.2/countries-50m.json').then(t=>{if(!shown){world=build(t);shown=true;note.textContent='Sharpening the coastlines…';describe();redraw()}}).catch(()=>{});
+  try{const t=await grab('world-atlas@2.0.2/countries-10m.json');shown=true;world=build(t);note.hidden=true}
+  catch{await fast;
+    if(world)note.hidden=true;
+    else{note.textContent='The map outlines could not load. Coordinates still work. ';const b=document.createElement('button');b.textContent='Try again';b.style.cssText='padding:0 14px;background:var(--sea)';b.onclick=load;note.append(b)}}
+  describe();measure();redraw();await towns;
+}
+load();
+
+/* ---------- street layer ---------- */
+function streets(){
+  const fail=()=>{if(!on)$('credit').textContent='The street map could not load. Check the internet connection and reopen the page.';measure();redraw()};
+  if(!self.maplibregl)return fail();
+  try{
+    ml=new maplibregl.Map({container:'streets',style:'https://tiles.openfreemap.org/styles/liberty',center:[LON(cx),LAT(cy)],zoom:Math.max(0,z-1),minZoom:-2,maxZoom:24,interactive:false,attributionControl:false,fadeDuration:0});
+    ml.on('style.load',()=>{on=true;redraw()});
+    ml.on('error',fail);
+  }catch{fail()}
+}
+$('op').addEventListener('input',()=>{op=$('op').value/100;redraw()});
+streets();
+}
+</script>
+</body>
+</html>

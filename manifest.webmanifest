@@ -1,0 +1,2 @@
+{"name":"World map with streets","short_name":"World map","start_url":"./","scope":"./","display":"standalone","background_color":"#9fd0e6","theme_color":"#14384f",
+"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

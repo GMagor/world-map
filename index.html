@@ -64,7 +64,7 @@ h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #acts>*{flex:1 1 auto;padding:11px 10px 8px;border-radius:10px;background:var(--sea);text-align:center;text-decoration:none;font-size:15px;font-weight:600;line-height:1.5;min-height:44px}
 #mix{display:flex;align-items:center;gap:12px;font-size:15px;margin-top:6px}
 #mix input{flex:1;height:36px;accent-color:var(--pin)}
-#credit{font-size:13px;color:var(--soft)}
+#credit,#fail{font-size:13px;color:var(--soft)}
 #note{font-size:14px;color:var(--soft)}
 </style>
 <div id="tip" hidden></div>
@@ -77,6 +77,7 @@ h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 <div id="acts"><button id="copy">Copy</button><button id="deep">Zoom in fully</button><button id="near">See streets</button></div>
 </div>
 <label id="mix">Street map <input id="op" type="range" min="0" max="100" value="100"></label>
+<p id="fail" hidden></p>
 <p id="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
 </section>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -138,8 +139,10 @@ function build(topo){
   const [sx,sy]=topo.transform.scale,[tx,ty]=topo.transform.translate;
   const arcs=topo.arcs.map(a=>{
     let x=0,y=0;const p=new Float64Array(a.length*2);let x0=9,y0=9,x1=-9,y1=-9;
-    a.forEach((d,i)=>{x+=d[0];y+=d[1];const u=X(x*sx+tx),v=Y(y*sy+ty);p[2*i]=u;p[2*i+1]=v;
+    let turn=0,was=null;
+    a.forEach((d,i)=>{x+=d[0];y+=d[1];let u=X(x*sx+tx);const v=Y(y*sy+ty);if(was!==null)turn-=Math.round(u-was);was=u;u+=turn;p[2*i]=u;p[2*i+1]=v;
       if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v});
+    const back=Math.floor(x0);if(back){for(let i=0;i<p.length;i+=2)p[i]-=back;x0-=back;x1-=back}
     const lod=LOD.map(m=>{
       if(m===99)return p;
       const e=(.6/(256*2**m))**2,o=[p[0],p[1]],n=p.length;let a=p[0],b=p[1];
@@ -152,8 +155,9 @@ function build(topo){
   const countries=topo.objects.countries.geometries.filter(o=>o.arcs).map((o,ci)=>{
     const polys=(o.type==='Polygon'?[o.arcs]:o.arcs).map(rs=>{
       let x0=9,y0=9,x1=-9,y1=-9;
-      for(const r of rs)for(const i of r){const a=arcs[i<0?~i:i];if(!a.by.includes(ci))a.by.push(ci);
-        x0=Math.min(x0,a.x0);x1=Math.max(x1,a.x1);y0=Math.min(y0,a.y0);y1=Math.max(y1,a.y1)}
+      for(const r of rs)for(const i of r){const a=arcs[i<0?~i:i];if(!a.by.includes(ci))a.by.push(ci)}
+      const q=points(arcs,rs[0],LOD.length-1);
+      for(let i=0;i<q.length;i+=2){x0=Math.min(x0,q[i]);x1=Math.max(x1,q[i]);y0=Math.min(y0,q[i+1]);y1=Math.max(y1,q[i+1])}
       return {rs,x0,y0,x1,y1};
     });
     const n=o.properties.name,big=polys.reduce((a,b)=>(b.x1-b.x0)*(b.y1-b.y0)>(a.x1-a.x0)*(a.y1-a.y0)?b:a);
@@ -171,17 +175,21 @@ function build(topo){
   return {arcs,countries,order:[...countries].sort((a,b)=>(b.big.x1-b.big.x0)-(a.big.x1-a.big.x0))};
 }
 function points(arcs,ring,l){
-  const o=[];
+  const o=[];let end=null,first=0,lasty=0;
   for(const i of ring){
-    const p=arcs[i<0?~i:i].lod[l],n=p.length;
-    if(i<0)for(let k=n-2;k>0;k-=2)o.push(p[k],p[k+1]);
-    else for(let k=0;k<n-2;k+=2)o.push(p[k],p[k+1]);
+    const p=arcs[i<0?~i:i].lod[l],n=p.length,a=i<0?n-2:0,b=i<0?0:n-2,d=i<0?-2:2;
+    const t=end===null?0:Math.round(end-p[a]); // join on to the previous arc, whole turns apart
+    if(end===null)first=p[a];
+    for(let k=a;k!==b;k+=d)o.push(p[k]+t,p[k+1]);
+    end=p[b]+t;lasty=p[b+1];
   }
+  if(end!==null&&Math.abs(end-first)>.5)o.push(end,lasty,end,1,first,1); // Antarctica goes round the pole
   return o;
 }
 function countryAt(x,y){
   if(!world)return null;x-=Math.floor(x);
   let hit=null,size=9;
+  for(const turn of [0,1,-1]){if(turn)x+=turn===1?1:-2;
   for(const c of world.countries)for(const p of c.polys){
     if(x<p.x0||x>p.x1||y<p.y0||y>p.y1)continue;
     let inside=false;
@@ -190,7 +198,7 @@ function countryAt(x,y){
         if((q[i+1]>y)!==(q[j+1]>y)&&x<(q[j]-q[i])*(y-q[i+1])/(q[j+1]-q[i+1])+q[i])inside=!inside}
     const s=(p.x1-p.x0)*(p.y1-p.y0);
     if(inside&&s<size){hit=c;size=s}
-  }
+  }}
   return hit;
 }
 function km(a,b,c,d){const r=PI/180,h=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 12742*Math.asin(Math.min(1,Math.sqrt(h)))}
@@ -226,7 +234,7 @@ function strokeArcs(l,ox,oy,s,shared){
     const p=a.lod[l];let x=p[0]*s-ox,y=p[1]*s-oy,pen=false;
     for(let i=2;i<p.length;i+=2){
       const u=p[i]*s-ox,v=p[i+1]*s-oy;
-      const edge=(p[i]<1e-7&&p[i-2]<1e-7)||(p[i]>1-1e-7&&p[i-2]>1-1e-7)||(p[i+1]>1-1e-7&&p[i-1]>1-1e-7);
+      const edge=(p[i+1]>1-1e-7&&p[i-1]>1-1e-7);
       const ok=x>-M&&x<W+M&&y>-M&&y<H+M&&u>-M&&u<W+M&&v>-M&&v<H+M;
       if(edge)pen=false;
       else if(ok){if(!pen)g.moveTo(x,y);g.lineTo(u,v);pen=true}
@@ -250,7 +258,7 @@ function draw(){
   if(show){ml.jumpTo({center:[LON(cx),LAT(cy)],zoom:z-1});ml.redraw()}
   g=base2;g.setTransform(D,0,0,D,0,0);g.fillStyle=C.sea;g.fillRect(0,0,W,H);
   const s=S(),oy=cy*s-H/2,left=cx-W/2/s,right=cx+W/2/s;
-  const copies=[];for(let k=Math.floor(left);k<=Math.floor(right);k++)copies.push(k);
+  const copies=[];for(let k=Math.floor(left)-1;k<=Math.floor(right);k++)copies.push(k);
   if(world&&!solid){
     const l=LOD.findIndex(m=>z<=m);
     for(const k of copies){
@@ -358,10 +366,13 @@ function setPin(p,full=true){
 }
 function describe(){
   if(!pin)return;
-  const c=countryAt(pin.x,pin.y);let best=null,bd=1e9;
+  const c=countryAt(pin.x,pin.y),near=new Set(c?[c.name]:[]),rad=2/40075/Math.cos(pin.lat*PI/180);
+  for(let i=0;i<8;i++){const n=countryAt(pin.x+rad*Math.cos(i*PI/4),pin.y+rad*Math.sin(i*PI/4));if(n)near.add(n.name)}
+  const land=near.size>1?'Close to a border ('+[...near].sort().join(', ')+')':c?c.name:'Open water';
+  let best=null,bd=1e9;
   for(const t of cities){const d=km(pin.lat,pin.lon,t.lat,t.lng);if(d<bd){bd=d;best=t}}
   const far=bd<1?'under 1 km':Math.round(bd).toLocaleString('en')+' km';
-  $('place').textContent=world?(c?c.name:'Open water')+(best?`, ${far} from ${best.name}`:''):'Loading place names…';
+  $('place').textContent=world?land+(best?`, ${far} from ${best.name}`:''):'Loading place names…';
 }
 function save(){try{localStorage.setItem('worldmap-streets',JSON.stringify({cx,cy,z,pin:pin&&{x:pin.x,y:pin.y}}))}catch{}}
 
@@ -502,15 +513,17 @@ load();
 
 /* ---------- street layer ---------- */
 function streets(){
-  const fail=()=>{if(!on)$('credit').textContent='The street map could not load. Check the internet connection and reopen the page.';measure();redraw()};
+  const fail=e=>{if(on)return;const m=String(e?.error?.message||e?.message||e||'library blocked');
+    $('fail').textContent=/webgl/i.test(m)?'This browser cannot draw the street map because WebGL is off.':'The street map could not load. Check the connection and reopen the page. ('+m.slice(0,120)+')';
+    $('fail').hidden=false;measure();redraw()};
   if(!self.maplibregl)return fail();
   try{
     // Hebrew and Arabic labels come out reversed without this right-to-left plugin
     maplibregl.setRTLTextPlugin('https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-rtl-text@0.2.3/mapbox-gl-rtl-text.min.js',false).catch(()=>{});
     ml=new maplibregl.Map({container:'streets',style:'https://tiles.openfreemap.org/styles/liberty',center:[LON(cx),LAT(cy)],zoom:Math.max(0,z-1),minZoom:-2,maxZoom:24,interactive:false,attributionControl:false,fadeDuration:0});
-    ml.on('style.load',()=>{on=true;redraw()});
+    ml.on('style.load',()=>{on=true;$('fail').hidden=true;measure();redraw()});
     ml.on('error',fail);
-  }catch{fail()}
+  }catch(e){fail(e)}
 }
 $('op').addEventListener('input',()=>{op=$('op').value/100;redraw()});
 streets();
